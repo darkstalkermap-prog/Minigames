@@ -64,6 +64,17 @@
   }
   button:hover { transform: translateY(-2px); box-shadow: 0 8px 0 #138a2a; }
   button:active { transform: translateY(4px); box-shadow: 0 2px 0 #138a2a; }
+  button:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
+  #muteBtn {
+    position: absolute; left: 24px; bottom: 22px; z-index: 5;
+    font-family: "Trebuchet MS", system-ui, sans-serif; font-size: 14px; font-weight: bold; letter-spacing: 1px;
+    padding: 9px 14px; border-radius: 10px; color: var(--text);
+    background: #15181b; border: 2px solid var(--orange); box-shadow: 0 4px 0 #6b2a05;
+  }
+  #muteBtn:hover { box-shadow: 0 6px 0 #6b2a05; }
+  #muteBtn:active { box-shadow: 0 1px 0 #6b2a05; }
+  #muteBtn.off { border-color: #555c63; color: #8b948a; box-shadow: 0 4px 0 #23272b; }
+  #muteBtn kbd { font: inherit; opacity: .6; margin-left: 6px; }
   .hint { margin-top: 12px; font-size: 13px; color: #7f8a7b; }
   .final { font-size: 30px; margin: 6px 0 24px; color: #cfd8cb; }
   .final .l { color: var(--lime); } .final .o { color: var(--blob-orange); }
@@ -74,6 +85,7 @@
   <div id="stage">
     <canvas id="game" width="960" height="720"></canvas>
     <div id="overlay"></div>
+    <button id="muteBtn" type="button" aria-pressed="false">SOUND: ON <kbd>M</kbd></button>
   </div>
 </div>
 
@@ -130,11 +142,27 @@
 
   // ---------- Sound (tiny synth, optional) ----------
   let actx = null;
+  let muted = false;
+  try { muted = localStorage.getItem("gooGridMuted") === "1"; } catch (e) { /* storage unavailable */ }
+  const muteBtn = document.getElementById("muteBtn");
+  function renderMute() {
+    muteBtn.innerHTML = `SOUND: ${muted ? "OFF" : "ON"} <kbd>M</kbd>`;
+    muteBtn.classList.toggle("off", muted);
+    muteBtn.setAttribute("aria-pressed", String(muted));
+  }
+  function toggleMute() {
+    muted = !muted;
+    try { localStorage.setItem("gooGridMuted", muted ? "1" : "0"); } catch (e) { /* ignore */ }
+    renderMute();
+    if (!muted) { initAudio(); beep(660, 0.08, "triangle", 0.05); }
+  }
+  muteBtn.addEventListener("click", () => { muteBtn.blur(); toggleMute(); });
+  renderMute();
   function initAudio() {
     try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); } catch (e) { actx = null; }
   }
   function beep(freq, dur, type = "square", vol = 0.06, slideTo = null) {
-    if (!actx) return;
+    if (!actx || muted) return;
     try {
       const t = actx.currentTime;
       const o = actx.createOscillator(), g = actx.createGain();
@@ -225,6 +253,7 @@
       p.pending = e.code;
       return;
     }
+    if (e.code === "KeyM" && !e.repeat) { toggleMute(); return; }
     if ((e.code === "Enter" || e.code === "Space") && (S.mode === "title" || S.mode === "matchEnd")) {
       e.preventDefault();
       startMatch();
