@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goo Grid</title>
+<style>
+  :root {
+    --bg: #0c0e10;
+    --slime: #3dff5a;
+    --orange: #ff6a13;
+    --amber: #ffb000;
+    --lime: #c8ff2e;
+    --blob-orange: #ff8a1f;
+    --ink: #0b0d0c;
+    --panel: #1a1d21;
+    --text: #eef3ea;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; width: 960px; height: 720px; transform-origin: center center; flex: none; }
+  #game { position: absolute; inset: 0; width: 960px; height: 720px; display: block; }
+  #overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(6, 9, 8, 0.78);
+  }
+  #overlay.hidden { display: none; }
+  .card {
+    width: 640px; padding: 34px 40px 30px; border-radius: 22px; text-align: center;
+    background: var(--panel); border: 4px solid var(--orange);
+    box-shadow: 0 0 0 6px #0c0e10, 0 0 50px rgba(61, 255, 90, 0.25);
+  }
+  .studio { font-size: 13px; letter-spacing: 4px; color: var(--orange); font-weight: bold; text-transform: uppercase; }
+  h1 {
+    margin: 6px 0 4px; font-size: 76px; line-height: 1; letter-spacing: 2px; color: var(--slime);
+    text-shadow: 0 5px 0 #138a2a, 0 0 28px rgba(61, 255, 90, 0.55);
+    font-family: "Arial Black", "Trebuchet MS", sans-serif;
+  }
+  h2 { margin: 4px 0 6px; font-size: 52px; font-family: "Arial Black", "Trebuchet MS", sans-serif; }
+  .tag { margin: 0 0 22px; color: #a9b3a5; font-size: 16px; }
+  .controls { display: flex; gap: 18px; justify-content: center; margin-bottom: 20px; }
+  .ctrl { flex: 1; padding: 14px 10px 12px; border-radius: 14px; background: #121417; border: 2px solid #2c3137; }
+  .ctrl b { display: block; font-size: 20px; margin-bottom: 10px; letter-spacing: 1px; }
+  .ctrl.lime b { color: var(--lime); }
+  .ctrl.org b { color: var(--blob-orange); }
+  .keys { display: inline-grid; grid-template-columns: repeat(3, 38px); gap: 5px; }
+  .key {
+    height: 36px; border-radius: 7px; display: flex; align-items: center; justify-content: center;
+    background: #2a2f35; border-bottom: 4px solid #111; font-weight: bold; font-size: 16px; color: #fff;
+  }
+  .key.blank { visibility: hidden; }
+  .rules { list-style: none; padding: 0; margin: 0 0 24px; font-size: 15px; color: #cfd8cb; line-height: 1.7; }
+  .rules span { color: var(--amber); font-weight: bold; }
+  button {
+    font: inherit; font-family: "Arial Black", "Trebuchet MS", sans-serif; font-size: 24px; letter-spacing: 1px;
+    padding: 14px 44px; border-radius: 14px; border: 0; cursor: pointer;
+    background: var(--slime); color: #07210d; box-shadow: 0 6px 0 #138a2a;
+    transition: transform .08s ease, box-shadow .08s ease;
+  }
+  button:hover { transform: translateY(-2px); box-shadow: 0 8px 0 #138a2a; }
+  button:active { transform: translateY(4px); box-shadow: 0 2px 0 #138a2a; }
+  .hint { margin-top: 12px; font-size: 13px; color: #7f8a7b; }
+  .final { font-size: 30px; margin: 6px 0 24px; color: #cfd8cb; }
+  .final .l { color: var(--lime); } .final .o { color: var(--blob-orange); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="game" width="960" height="720"></canvas>
+    <div id="overlay"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- Config ----------
+  const W = 960, H = 720;
+  const N = 7;                 // grid size
+  const CELL = 76;             // cell pitch
+  const TS = 68;               // tile size
+  const BX = (W - N * CELL) / 2;
+  const BY = 150;
+  const WARN_INTERVAL = 2.0;   // seconds between warnings
+  const WARN_TIME = 1.0;       // warning -> drop
+  const TILES_PER_WARN = 2;
+  const WIN_SCORE = 3;
+  const MOVE_COOLDOWN = 0.13;
+  const HOP_TIME = 0.12;
+  const COUNTDOWN = 3.0;
+  const ROUND_END_TIME = 2.3;
+
+  const COL = {
+    bg: "#0c0e10", tile: "#2b2f35", tileTop: "#3b4048", tileDark: "#1b1e22",
+    slime: "#3dff5a", slimeDark: "#16b83a", slimeLight: "#b6ffbf",
+    orange: "#ff6a13", amber: "#ffb000", ink: "#0b0d0c",
+  };
+
+  const PDEF = [
+    { name: "LIME", color: "#c8ff2e", dark: "#5f8a00", hint: "WASD", start: [0, 0],
+      keys: { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] } },
+    { name: "ORANGE", color: "#ff8a1f", dark: "#a34000", hint: "ARROWS", start: [N - 1, N - 1],
+      keys: { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } },
+  ];
+
+  // ---------- Canvas + scaling ----------
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const stage = document.getElementById("stage");
+  const overlay = document.getElementById("overlay");
+  let renderScale = 1;
+
+  function resize() {
+    const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+    stage.style.transform = `scale(${s})`;
+    const dpr = window.devicePixelRatio || 1;
+    renderScale = Math.max(1, s * dpr);
+    canvas.width = Math.round(W * renderScale);
+    canvas.height = Math.round(H * renderScale);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ---------- Sound (tiny synth, optional) ----------
+  let actx = null;
+  function initAudio() {
+    try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); } catch (e) { actx = null; }
+  }
+  function beep(freq, dur, type = "square", vol = 0.06, slideTo = null) {
+    if (!actx) return;
+    try {
+      const t = actx.currentTime;
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+    } catch (e) { /* ignore */ }
+  }
+  const sfx = {
+    move: () => beep(520, 0.05, "triangle", 0.035, 700),
+    bump: () => beep(140, 0.08, "square", 0.04),
+    warn: () => beep(880, 0.07, "square", 0.04),
+    drop: () => beep(300, 0.25, "sawtooth", 0.05, 60),
+    fall: () => beep(600, 0.6, "triangle", 0.08, 80),
+    count: () => beep(440, 0.12, "square", 0.05),
+    go: () => beep(880, 0.25, "square", 0.06, 1320),
+    point: () => { beep(660, 0.12, "square", 0.05); setTimeout(() => beep(990, 0.2, "square", 0.05), 110); },
+    win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.2, "square", 0.06), i * 130)),
+  };
+
+  // ---------- State ----------
+  const S = {
+    mode: "title",      // title | countdown | play | roundEnd | matchEnd
+    score: [0, 0],
+    round: 0,
+    tiles: [],
+    players: [],
+    timer: 0,
+    warnClock: 0,
+    goFlash: 0,
+    msg: "", msgSub: "", msgColor: "#fff",
+    time: 0,
+    particles: [],
+    lastCount: 0,
+  };
+
+  const idx = (c, r) => r * N + c;
+  const cx = (c) => BX + c * CELL + CELL / 2;
+  const cy = (r) => BY + r * CELL + CELL / 2;
+
+  function makePlayer(i) {
+    const d = PDEF[i];
+    return {
+      i, def: d, c: d.start[0], r: d.start[1],
+      x: cx(d.start[0]), y: cy(d.start[1]), fromX: cx(d.start[0]), fromY: cy(d.start[1]),
+      hopT: 1, face: i === 0 ? [1, 0] : [-1, 0], alive: true, fellNow: false,
+      fallT: -1, fallDelay: 0, held: [], pending: null, cd: 0,
+      bumpT: 0, blinkT: 2 + Math.random() * 3, wobble: Math.random() * 10,
+    };
+  }
+
+  function resetGrid() {
+    S.tiles = [];
+    for (let i = 0; i < N * N; i++) S.tiles.push({ state: "intact", warn: 0, dropA: 0, seed: Math.random() * 100 });
+  }
+
+  function newRound() {
+    S.round++;
+    resetGrid();
+    S.players = [makePlayer(0), makePlayer(1)];
+    S.particles = [];
+    S.mode = "countdown";
+    S.timer = COUNTDOWN;
+    S.lastCount = 4;
+    S.msg = ""; S.msgSub = "";
+  }
+
+  function startMatch() {
+    initAudio();
+    S.score = [0, 0];
+    S.round = 0;
+    hideOverlay();
+    newRound();
+  }
+
+  // ---------- Input ----------
+  const codeToPlayer = {};
+  PDEF.forEach((d, i) => Object.keys(d.keys).forEach((k) => (codeToPlayer[k] = i)));
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code in codeToPlayer) {
+      e.preventDefault();
+      const p = S.players[codeToPlayer[e.code]];
+      if (!p || e.repeat) return;
+      p.held = p.held.filter((k) => k !== e.code);
+      p.held.push(e.code);
+      p.pending = e.code;
+      return;
+    }
+    if ((e.code === "Enter" || e.code === "Space") && (S.mode === "title" || S.mode === "matchEnd")) {
+      e.preventDefault();
+      startMatch();
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code in codeToPlayer) {
+      const p = S.players[codeToPlayer[e.code]];
+      if (p) p.held = p.held.filter((k) => k !== e.code);
+    }
+  });
+  window.addEventListener("blur", () => S.players.forEach((p) => { p.held = []; p.pending = null; }));
+
+  // ---------- Game logic ----------
+  function tryMove(p, code) {
+    const [dx, dy] = p.def.keys[code];
+    p.face = [dx, dy];
+    const nc = p.c + dx, nr = p.r + dy;
+    if (nc < 0 || nr < 0 || nc >= N || nr >= N) { p.bumpT = 0.18; sfx.bump(); return; }
+    const other = S.players[1 - p.i];
+    if (other.alive && other.c === nc && other.r === nr) { p.bumpT = 0.18; sfx.bump(); return; }
+    p.fromX = p.x; p.fromY = p.y;
+    p.c = nc; p.r = nr; p.hopT = 0;
+    sfx.move();
+    if (S.tiles[idx(nc, nr)].state === "gone") fall(p, HOP_TIME);
+  }
+
+  function fall(p, delay = 0) {
+    if (!p.alive) return;
+    p.alive = false;
+    p.fellNow = true;
+    p.fallT = 0;
+    p.fallDelay = delay;
+  }
+
+  function markTiles() {
+    const cand = [];
+    S.tiles.forEach((t, i) => { if (t.state === "intact") cand.push(i); });
+    for (let k = 0; k < TILES_PER_WARN && cand.length; k++) {
+      const j = Math.floor(Math.random() * cand.length);
+      const ti = cand.splice(j, 1)[0];
+      S.tiles[ti].state = "warn";
+      S.tiles[ti].warn = WARN_TIME;
+    }
+    sfx.warn();
+  }
+
+  function dropTile(i) {
+    const t = S.tiles[i];
+    t.state = "gone"; t.dropA = 0;
+    const c = i % N, r = Math.floor(i / N);
+    splash(cx(c), cy(r), COL.slime, 14);
+    for (const p of S.players) if (p.alive && p.c === c && p.r === r) fall(p);
+  }
+
+  function endRound(fallen) {
+    S.mode = "roundEnd";
+    S.timer = ROUND_END_TIME;
+    if (fallen.length >= 2) {
+      S.msg = "DOUBLE SPLAT!"; S.msgSub = "Both blobs fell — nobody scores"; S.msgColor = COL.amber;
+      sfx.fall();
+    } else {
+      const w = 1 - fallen[0].i;
+      S.score[w]++;
+      S.msg = `${PDEF[w].name} SCORES!`; S.msgSub = "Last blob standing"; S.msgColor = PDEF[w].color;
+      sfx.fall(); setTimeout(sfx.point, 350);
+    }
+  }
+
+  function update(dt) {
+    S.time += dt;
+
+    // particles
+    for (const pt of S.particles) {
+      pt.life -= dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 520 * dt;
+    }
+    S.particles = S.particles.filter((pt) => pt.life > 0);
+
+    // tile drop animations
+    for (const t of S.tiles) if (t.state === "gone" && t.dropA < 1) t.dropA = Math.min(1, t.dropA + dt / 0.35);
+
+    // player visuals
+    for (const p of S.players) {
+      if (p.hopT < 1) p.hopT = Math.min(1, p.hopT + dt / HOP_TIME);
+      const e = 1 - Math.pow(1 - p.hopT, 2);
+      p.x = p.fromX + (cx(p.c) - p.fromX) * e;
+      p.y = p.fromY + (cy(p.r) - p.fromY) * e;
+      p.bumpT = Math.max(0, p.bumpT - dt);
+      p.blinkT -= dt; if (p.blinkT < -0.12) p.blinkT = 2 + Math.random() * 3;
+      if (p.fallT >= 0) {
+        if (p.fallDelay > 0) p.fallDelay -= dt;
+        else {
+          if (p.fallT === 0) { splash(cx(p.c), cy(p.r), COL.slime, 22); splash(cx(p.c), cy(p.r), p.def.color, 10); sfx.drop(); }
+          p.fallT += dt;
+        }
+      }
+    }
+
+    if (S.goFlash > 0) S.goFlash -= dt;
+
+    switch (S.mode) {
+      case "countdown": {
+        S.timer -= dt;
+        const n = Math.ceil(S.timer);
+        if (n !== S.lastCount && n > 0) { S.lastCount = n; sfx.count(); }
+        if (S.timer <= 0) {
+          S.mode = "play"; S.warnClock = WARN_INTERVAL; S.goFlash = 0.7; sfx.go();
+          S.players.forEach((p) => { p.pending = null; p.cd = 0; });
+        }
+        break;
+      }
+      case "play": {
+        // 1) warnings
+        S.warnClock -= dt;
+        if (S.warnClock <= 0) { S.warnClock += WARN_INTERVAL; markTiles(); }
+        // 2) drops
+        S.tiles.forEach((t, i) => {
+          if (t.state === "warn") { t.warn -= dt; if (t.warn <= 0) dropTile(i); }
+        });
+        // 3) movement
+        for (const p of S.players) {
+          if (!p.alive) continue;
+          p.cd -= dt;
+          const code = p.pending || p.held[p.held.length - 1];
+          if (code && p.cd <= 0) { tryMove(p, code); p.pending = null; p.cd = MOVE_COOLDOWN; }
+        }
+        // 4) resolve falls that happened this frame
+        const fallen = S.players.filter((p) => p.fellNow);
+        S.players.forEach((p) => (p.fellNow = false));
+        if (fallen.length) endRound(fallen);
+        break;
+      }
+      case "roundEnd": {
+        S.timer -= dt;
+        if (S.timer <= 0) {
+          const w = S.score.findIndex((s) => s >= WIN_SCORE);
+          if (w >= 0) { S.mode = "matchEnd"; showMatchEnd(w); sfx.win(); }
+          else newRound();
+        }
+        break;
+      }
+    }
+  }
+
+  function splash(x, y, color, n) {
+    for (let k = 0; k < n; k++) {
+      const a = -Math.PI * Math.random();
+      const sp = 120 + Math.random() * 220;
+      S.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60, life: 0.5 + Math.random() * 0.4, max: 0.9, r: 3 + Math.random() * 5, color });
+    }
+  }
+
+  // ---------- Drawing helpers ----------
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = COL.bg;
+    ctx.fillRect(0, 0, W, H);
+    // dot grid
+    ctx.fillStyle = "#171a1e";
+    for (let x = 12; x < W; x += 32) for (let y = 12; y < H; y += 32) ctx.fillRect(x, y, 2, 2);
+    // slime pool under the board
+    const px = BX - 44, py = BY - 44, pw = N * CELL + 88, ph = N * CELL + 58;
+    const g = ctx.createRadialGradient(W / 2, BY + N * CELL / 2, 50, W / 2, BY + N * CELL / 2, 420);
+    g.addColorStop(0, "rgba(61,255,90,0.22)"); g.addColorStop(1, "rgba(61,255,90,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    rr(px, py, pw, ph, 46);
+    ctx.fillStyle = COL.slimeDark; ctx.fill();
+    rr(px + 6, py + 6, pw - 12, ph - 16, 40);
+    ctx.fillStyle = COL.slime; ctx.fill();
+    // bubbles around the rim
+    ctx.save(); rr(px, py, pw, ph, 46); ctx.clip();
+    for (let k = 0; k < 26; k++) {
+      const t = (S.time * 0.35 + k * 0.137) % 1;
+      const side = k % 4;
+      const u = ((k * 0.618) % 1);
+      let bx, by;
+      if (side === 0) { bx = px + u * pw; by = py + 18; }
+      else if (side === 1) { bx = px + u * pw; by = py + ph - 18; }
+      else if (side === 2) { bx = px + 18; by = py + u * ph; }
+      else { bx = px + pw - 18; by = py + u * ph; }
+      const r = 3 + 6 * Math.sin(t * Math.PI);
+      ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(200,255,205,0.55)"; ctx.fill();
+    }
+    ctx.restore();
+    // drips off the bottom of the pool
+    ctx.fillStyle = COL.slime;
+    for (let k = 0; k < 7; k++) {
+      const dx = px + 60 + k * (pw - 120) / 6;
+      const len = 4 + 5 * Math.sin(S.time * 1.4 + k * 1.9);
+      rr(dx - 7, py + ph - 14, 14, 14 + len, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(dx, py + ph + len, 6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function drawFrame() {
+    const fx = BX - 16, fy = BY - 16, fs = N * CELL + 32;
+    // safety-orange hazard frame
+    ctx.save();
+    rr(fx, fy, fs, fs, 18);
+    ctx.fillStyle = COL.orange; ctx.fill();
+    ctx.clip();
+    ctx.strokeStyle = "#1a1a1a"; ctx.lineWidth = 10;
+    for (let s = -fs; s < fs * 2; s += 30) {
+      ctx.beginPath(); ctx.moveTo(fx + s, fy); ctx.lineTo(fx + s - fs, fy + fs); ctx.stroke();
+    }
+    ctx.restore();
+    rr(fx + 9, fy + 9, fs - 18, fs - 18, 12);
+    ctx.fillStyle = "#111316"; ctx.fill();
+    // orange bolts
+    ctx.fillStyle = "#ffd2b0";
+    for (const [bx, by] of [[fx + 5, fy + 5], [fx + fs - 5, fy + 5], [fx + 5, fy + fs - 5], [fx + fs - 5, fy + fs - 5]]) {
+      ctx.beginPath(); ctx.arc(bx, by, 3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function drawSlimeCell(x, y, seed) {
+    rr(x, y, TS, TS, 10);
+    ctx.fillStyle = COL.slimeDark; ctx.fill();
+    rr(x + 3, y + 3, TS - 6, TS - 8, 9);
+    ctx.fillStyle = COL.slime; ctx.fill();
+    // swirl highlight
+    ctx.strokeStyle = "rgba(230,255,232,0.5)"; ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(x + TS / 2, y + TS / 2, 16, seed + S.time, seed + S.time + 1.4); ctx.stroke();
+    // bubbles
+    for (let k = 0; k < 3; k++) {
+      const t = (S.time * 0.6 + seed * 0.37 + k * 0.33) % 1;
+      const bx = x + 14 + ((seed * 7 + k * 19) % (TS - 28));
+      const by = y + TS - 12 - t * (TS - 26);
+      const r = 2 + 4 * Math.sin(t * Math.PI);
+      ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(220,255,225,0.75)"; ctx.fill();
+    }
+  }
+
+  function drawTileBody(x, y) {
+    rr(x, y + 4, TS, TS, 10); ctx.fillStyle = "#0d0f11"; ctx.fill();          // shadow/lip
+    rr(x, y, TS, TS, 10); ctx.fillStyle = COL.tile; ctx.fill();
+    rr(x + 4, y + 4, TS - 8, TS - 12, 7); ctx.fillStyle = COL.tileTop; ctx.fill();
+    rr(x + 8, y + 8, TS - 16, TS - 20, 5); ctx.fillStyle = COL.tile; ctx.fill();
+    // orange trim notch
+    ctx.fillStyle = COL.orange;
+    rr(x + TS / 2 - 9, y + TS - 6, 18, 4, 2); ctx.fill();
+  }
+
+  function drawWarnTile(x, y, t) {
+    const on = Math.floor(t.warn * 10) % 2 === 0;
+    drawTileBody(x, y);
+    ctx.save();
+    rr(x + 3, y + 3, TS - 6, TS - 8, 8); ctx.clip();
+    ctx.globalAlpha = on ? 0.95 : 0.55;
+    ctx.fillStyle = on ? COL.amber : "#a06a00";
+    ctx.fillRect(x, y, TS, TS);
+    ctx.strokeStyle = "#1b1406"; ctx.lineWidth = 8;
+    const off = (S.time * 40) % 20;
+    for (let s = -TS; s < TS * 2; s += 20) {
+      ctx.beginPath(); ctx.moveTo(x + s + off, y); ctx.lineTo(x + s + off - TS, y + TS); ctx.stroke();
+    }
+    ctx.restore();
+    // ! badge
+    const pulse = 1 + 0.12 * Math.sin(S.time * 20);
+    ctx.save(); ctx.translate(x + TS / 2, y + TS / 2 - 2); ctx.scale(pulse, pulse);
+    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fillStyle = "#1b1406"; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = COL.amber; ctx.stroke();
+    ctx.fillStyle = COL.amber; ctx.font = "bold 26px 'Arial Black', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("!", 0, 1);
+    ctx.restore();
+  }
+
+  function drawTiles() {
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const t = S.tiles[idx(c, r)];
+      const x = BX + c * CELL + (CELL - TS) / 2, y = BY + r * CELL + (CELL - TS) / 2;
+      if (t.state === "gone") {
+        drawSlimeCell(x, y, t.seed);
+        if (t.dropA < 1) {
+          const a = t.dropA, s = 1 - a;
+          ctx.save();
+          ctx.translate(x + TS / 2, y + TS / 2 + a * 10);
+          ctx.rotate(a * 0.5 * (t.seed > 50 ? 1 : -1));
+          ctx.scale(s, s);
+          ctx.globalAlpha = 1 - a * 0.6;
+          drawTileBody(-TS / 2, -TS / 2);
+          ctx.restore();
+        }
+      } else if (t.state === "warn") {
+        drawWarnTile(x, y, t);
+      } else {
+        drawTileBody(x, y);
+      }
+    }
+  }
+
+  function drawBlob(p) {
+    const d = p.def;
+    let x = p.x, y = p.y;
+    let scale = 1, sinkY = 0;
+    const hop = Math.sin(Math.PI * p.hopT) * 14;
+    if (p.fallT > 0) { scale = Math.max(0, 1 - p.fallT * 1.6); sinkY = p.fallT * 26; }
+    if (scale <= 0) return;
+    const breathe = Math.sin(S.time * 5 + p.wobble) * 0.04;
+    let sx = 1 + breathe, sy = 1 - breathe;
+    if (p.hopT < 1) { sx = 0.9; sy = 1.12; }
+    if (p.bumpT > 0) { const b = p.bumpT / 0.18; sx += 0.15 * b; sy -= 0.12 * b; x += p.face[0] * 4 * b; y += p.face[1] * 4 * b; }
+
+    // shadow
+    if (p.fallT < 0 || p.fallDelay > 0) {
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + 18, 24 - hop * 0.5, 8, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fill();
+    }
+
+    ctx.save();
+    ctx.translate(x, y + 6 - hop + sinkY);
+    ctx.scale(scale * sx, scale * sy);
+    ctx.translate(0, -6);
+
+    // body
+    ctx.lineWidth = 3.5; ctx.strokeStyle = COL.ink;
+    ctx.beginPath();
+    ctx.moveTo(-28, 14);
+    ctx.bezierCurveTo(-34, -14, -20, -30, 0, -30);
+    ctx.bezierCurveTo(20, -30, 34, -14, 28, 14);
+    ctx.bezierCurveTo(22, 22, 12, 18, 6, 22);
+    ctx.bezierCurveTo(0, 25, -8, 18, -14, 22);
+    ctx.bezierCurveTo(-22, 24, -26, 20, -28, 14);
+    ctx.closePath();
+    ctx.fillStyle = d.color; ctx.fill(); ctx.stroke();
+    // belly shade
+    ctx.save(); ctx.clip();
+    ctx.beginPath(); ctx.ellipse(0, 22, 34, 12, 0, 0, Math.PI * 2);
+    ctx.fillStyle = d.dark; ctx.globalAlpha = 0.45; ctx.fill();
+    ctx.restore();
+    // shine
+    ctx.beginPath(); ctx.ellipse(-15, -16, 6, 4, -0.6, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.fill();
+
+    // eyes
+    const tile = S.tiles[idx(p.c, p.r)];
+    const panic = p.alive && tile && tile.state === "warn" || p.fallT >= 0;
+    const blink = p.blinkT < 0 && !panic;
+    const er = panic ? 12 : 11;
+    for (const ex of [-11, 11]) {
+      ctx.beginPath();
+      if (blink) ctx.ellipse(ex, -8, er, 2.5, 0, 0, Math.PI * 2);
+      else ctx.arc(ex, -8, er, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2.5; ctx.stroke();
+      if (!blink) {
+        const pr = panic ? 3.5 : 5;
+        const jx = panic ? Math.sin(S.time * 40 + ex) * 1.5 : 0;
+        ctx.beginPath(); ctx.arc(ex + p.face[0] * 4 + jx, -8 + p.face[1] * 4, pr, 0, Math.PI * 2);
+        ctx.fillStyle = COL.ink; ctx.fill();
+        ctx.beginPath(); ctx.arc(ex + p.face[0] * 4 - 1.5, -10 + p.face[1] * 4, 1.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#fff"; ctx.fill();
+      }
+    }
+    // mouth
+    ctx.strokeStyle = COL.ink; ctx.lineWidth = 3; ctx.lineCap = "round";
+    if (panic) {
+      ctx.beginPath(); ctx.ellipse(0, 10, 5, 6, 0, 0, Math.PI * 2); ctx.fillStyle = COL.ink; ctx.fill();
+    } else {
+      ctx.beginPath(); ctx.arc(0, 5, 9, 0.2, Math.PI - 0.2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(3, 13, 3, 2.5, 0, 0, Math.PI * 2); ctx.fillStyle = "#ff5d8f"; ctx.fill(); // tongue
+    }
+    ctx.restore();
+
+    // sweat drop
+    if (panic && p.alive) {
+      const sy2 = y - 34 + (S.time * 30) % 8;
+      ctx.beginPath(); ctx.moveTo(x + 26, sy2 - 8);
+      ctx.quadraticCurveTo(x + 32, sy2, x + 26, sy2 + 4);
+      ctx.quadraticCurveTo(x + 20, sy2, x + 26, sy2 - 8);
+      ctx.fillStyle = "#8fe3ff"; ctx.fill();
+    }
+
+    // key hint during countdown
+    if (S.mode === "countdown") {
+      ctx.font = "bold 13px 'Trebuchet MS', sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const label = d.hint, tw = ctx.measureText(label).width + 16;
+      rr(x - tw / 2, y - 62, tw, 22, 8); ctx.fillStyle = COL.ink; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = d.color; ctx.stroke();
+      ctx.fillStyle = d.color; ctx.fillText(label, x, y - 51);
+    }
+  }
+
+  function drawParticles() {
+    for (const pt of S.particles) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, pt.life / 0.4));
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fillStyle = pt.color; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawMiniBlob(x, y, color, s) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    ctx.beginPath(); ctx.ellipse(0, 0, 22, 18, 0, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = COL.ink; ctx.stroke();
+    for (const ex of [-8, 8]) {
+      ctx.beginPath(); ctx.arc(ex, -4, 7, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(ex + 1.5, -4, 3, 0, Math.PI * 2); ctx.fillStyle = COL.ink; ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawHUD() {
+    // title
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "bold 40px 'Arial Black', 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = "#138a2a"; ctx.fillText("GOO GRID", W / 2, 44 + 4);
+    ctx.fillStyle = COL.slime; ctx.fillText("GOO GRID", W / 2, 44);
+    ctx.font = "bold 13px 'Trebuchet MS', sans-serif"; ctx.fillStyle = COL.orange;
+    ctx.fillText("SLOP GAME STUDIOS", W / 2, 76);
+    if (S.mode !== "title") {
+      ctx.fillStyle = "#9aa596"; ctx.font = "bold 15px 'Trebuchet MS', sans-serif";
+      ctx.fillText(`ROUND ${S.round}  ·  FIRST TO ${WIN_SCORE}`, W / 2, 104);
+    }
+
+    // score panels
+    for (let i = 0; i < 2; i++) {
+      const d = PDEF[i];
+      const pw = 230, ph = 92;
+      const px = i === 0 ? 24 : W - 24 - pw, py = 20;
+      rr(px, py, pw, ph, 16); ctx.fillStyle = "#15181b"; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = d.color; ctx.stroke();
+      const bx = i === 0 ? px + 40 : px + pw - 40;
+      drawMiniBlob(bx, py + 46, d.color, 1.05);
+      const tx = i === 0 ? px + 76 : px + pw - 76;
+      ctx.textAlign = i === 0 ? "left" : "right";
+      ctx.font = "bold 20px 'Arial Black', 'Trebuchet MS', sans-serif"; ctx.fillStyle = d.color;
+      ctx.fillText(d.name, tx, py + 28);
+      ctx.font = "bold 12px 'Trebuchet MS', sans-serif"; ctx.fillStyle = "#7f8a7b";
+      ctx.fillText(d.hint, tx, py + 48);
+      // pips
+      for (let k = 0; k < WIN_SCORE; k++) {
+        const ox = i === 0 ? tx + 10 + k * 26 : tx - 10 - k * 26;
+        ctx.beginPath(); ctx.arc(ox, py + 72, 9, 0, Math.PI * 2);
+        ctx.fillStyle = k < S.score[i] ? d.color : "#2a2f35"; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = COL.ink; ctx.stroke();
+      }
+      ctx.font = "bold 30px 'Arial Black', sans-serif"; ctx.fillStyle = "#fff";
+      ctx.textAlign = i === 0 ? "right" : "left";
+      ctx.fillText(String(S.score[i]), i === 0 ? px + pw - 16 : px + 16, py + 46);
+    }
+  }
+
+  function bigText(text, sub, color, scale = 1) {
+    const yMid = BY + N * CELL / 2;
+    ctx.save();
+    ctx.translate(W / 2, yMid); ctx.scale(scale, scale);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "bold 64px 'Arial Black', 'Trebuchet MS', sans-serif";
+    ctx.lineWidth = 12; ctx.strokeStyle = COL.ink; ctx.lineJoin = "round";
+    ctx.strokeText(text, 0, 0);
+    ctx.fillStyle = color; ctx.fillText(text, 0, 0);
+    if (sub) {
+      ctx.font = "bold 22px 'Trebuchet MS', sans-serif";
+      ctx.lineWidth = 7; ctx.strokeText(sub, 0, 52);
+      ctx.fillStyle = "#fff"; ctx.fillText(sub, 0, 52);
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+    drawBackground();
+    drawFrame();
+    drawTiles();
+    // draw falling blobs first so standing blobs render on top
+    const order = [...S.players].sort((a, b) => (a.alive - b.alive) || (a.y - b.y));
+    for (const p of order) drawBlob(p);
+    drawParticles();
+    drawHUD();
+
+    if (S.mode === "countdown") {
+      const n = Math.ceil(S.timer);
+      const f = S.timer - Math.floor(S.timer);
+      bigText(String(n), S.round === 1 ? "Don't step in the slime!" : `Round ${S.round}`, COL.amber, 1 + f * 0.4);
+    } else if (S.mode === "play" && S.goFlash > 0) {
+      bigText("GOO!", "", COL.slime, 1 + (0.7 - S.goFlash) * 0.6);
+    } else if (S.mode === "roundEnd") {
+      bigText(S.msg, S.msgSub, S.msgColor, 1);
+    }
+  }
+
+  // ---------- Overlay screens ----------
+  function keyCaps(k) {
+    return `<div class="keys">
+      <div class="key blank"></div><div class="key">${k[0]}</div><div class="key blank"></div>
+      <div class="key">${k[1]}</div><div class="key">${k[2]}</div><div class="key">${k[3]}</div></div>`;
+  }
+  function hideOverlay() { overlay.classList.add("hidden"); overlay.innerHTML = ""; }
+  function showTitle() {
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="card">
+        <div class="studio">Slop Game Studios presents</div>
+        <h1>GOO GRID</h1>
+        <p class="tag">Two blobs. One keyboard. A floor that really wants you in the slime.</p>
+        <div class="controls">
+          <div class="ctrl lime"><b>LIME</b>${keyCaps(["W", "A", "S", "D"])}</div>
+          <div class="ctrl org"><b>ORANGE</b>${keyCaps(["↑", "←", "↓", "→"])}</div>
+        </div>
+        <ul class="rules">
+          <li>Tiles flashing <span>amber with a !</span> drop into the slime 1 second later.</li>
+          <li>Fall in and you're out. Last blob standing scores a point.</li>
+          <li>Both splat at once? Nobody scores. <b>First to ${WIN_SCORE} wins.</b></li>
+        </ul>
+        <button id="startBtn">START MATCH</button>
+        <div class="hint">or press Enter</div>
+      </div>`;
+    const b = document.getElementById("startBtn");
+    b.addEventListener("click", () => { b.blur(); startMatch(); });
+  }
+  function showMatchEnd(w) {
+    const d = PDEF[w];
+    overlay.classList.remove("hidden");
+    overlay.innerHTML = `
+      <div class="card">
+        <div class="studio">Match over</div>
+        <h2 style="color:${d.color}; text-shadow: 0 5px 0 ${d.dark}">${d.name} WINS!</h2>
+        <div class="final"><span class="l">Lime ${S.score[0]}</span> &nbsp;–&nbsp; <span class="o">${S.score[1]} Orange</span></div>
+        <button id="againBtn">PLAY AGAIN</button>
+        <div class="hint">or press Enter</div>
+      </div>`;
+    const b = document.getElementById("againBtn");
+    b.addEventListener("click", () => { b.blur(); startMatch(); });
+  }
+
+  // ---------- Loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  resetGrid();
+  S.players = [makePlayer(0), makePlayer(1)];
+  showTitle();
+  requestAnimationFrame(frame);
+
+  // Exposed for automated testing / tinkering in the console.
+  window.GooGrid = { state: S, startMatch, dropTile, fall };
+})();
+</script>
+</body>
+</html>
