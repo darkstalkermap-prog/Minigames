@@ -153,7 +153,11 @@
   const WW = 360;            // world width in game units
   let cw = 0, ch = 0, dpr = 1, S = 1, viewH = 600, ox = 0;
   function resize() {
-    cw = stage.clientWidth; ch = stage.clientHeight; dpr = window.devicePixelRatio || 1;
+    // When embedded, the frame can be 0x0 for a moment while the host page lays
+    // out. Keep the last good size so the scale never becomes 0 / NaN.
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (w < 1 || h < 1) return;
+    cw = w; ch = h; dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
     S = Math.min(cw / WW, ch / 600);
     viewH = ch / S;
@@ -852,10 +856,14 @@
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    // Schedule the next frame first so one bad frame can never stop the game.
+    requestAnimationFrame(frame);
+    // Catch size changes that arrive without a resize event (e.g. inside an embed).
+    if (stage.clientWidth !== cw || stage.clientHeight !== ch) resize();
+    if (cw < 1 || ch < 1) return;   // nothing to draw on yet
     if (G.mode === "over") G.overT += dt;
     if (!G.paused) update(dt);
     draw();
-    requestAnimationFrame(frame);
   }
 
   updateHud();
