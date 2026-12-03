@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goo Grid embed example</title>
+<style>
+  body { margin: 0; padding: 24px 16px; background: #f4f5f2; color: #1b1e22; font-family: system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; }
+  /* Keeps the game at its 4:3 shape at any width. */
+  .goo-grid-embed { position: relative; width: 100%; max-width: 960px; aspect-ratio: 4 / 3; margin: 0 auto; }
+  .goo-grid-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Play Goo Grid</h1>
+  <p>Two players, one keyboard. Lime uses WASD, orange uses the arrow keys. Click the game first so it gets your keys.</p>
+
+  <!-- Copy from here ... -->
+  <div class="goo-grid-embed">
+    <iframe src="index.html" title="Goo Grid" allow="autoplay; fullscreen"></iframe>
+  </div>
+  <!-- ... to here. Change src to wherever you put the game, for example /goo-grid/ -->
+</main>
+</body>
+</html>
